@@ -48,6 +48,11 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        // JVM のテストでは android.util.Log などが使えないので、呼ばれたら何もしないようにする
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

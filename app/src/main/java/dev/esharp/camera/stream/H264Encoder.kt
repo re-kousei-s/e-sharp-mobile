@@ -13,7 +13,7 @@ import androidx.camera.core.ImageProxy
  */
 class H264Encoder(private val onFrame: (data: ByteArray, ptsUs: Long) -> Unit) {
     private var codec: MediaCodec? = null
-    private var config: ByteArray? = null // SPS + PPS
+    private val framer = AnnexBFramer()
     private val copier = PlaneCopier()
 
     private var width = 0
@@ -51,7 +51,7 @@ class H264Encoder(private val onFrame: (data: ByteArray, ptsUs: Long) -> Unit) {
         width = w
         height = h
         bitrate = bps
-        config = null
+        framer.reset()
         return true
     }
 
@@ -87,6 +87,15 @@ class H264Encoder(private val onFrame: (data: ByteArray, ptsUs: Long) -> Unit) {
         return true
     }
 
+    /**
+     * 符号化が終わったフレームがあれば渡す。符号化は入れた直後には終わっていないことが多いので、
+     * 間引いて符号化しないフレームのたびにも呼ぶ（呼ばないと、次に送るフレームまで 1 間隔遅れる）。
+     */
+    @Synchronized
+    fun poll() {
+        drain(codec ?: return)
+    }
+
     private fun drain(c: MediaCodec) {
         val info = MediaCodec.BufferInfo()
         while (true) {
@@ -99,22 +108,10 @@ class H264Encoder(private val onFrame: (data: ByteArray, ptsUs: Long) -> Unit) {
                 buffer.position(info.offset)
                 buffer.limit(info.offset + info.size)
                 buffer.get(data)
-                if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                    config = data
-                } else {
-                    val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                    // 機種によってはキーフレームに SPS/PPS が付かないので、付けて渡す
-                    val head = config
-                    onFrame(if (key && head != null && !startsWithSps(data)) head + data else data, info.presentationTimeUs)
-                }
+                framer.frame(data, info.flags)?.let { onFrame(it, info.presentationTimeUs) }
             }
             c.releaseOutputBuffer(index, false)
         }
-    }
-
-    private fun startsWithSps(d: ByteArray): Boolean {
-        val i = if (d.size > 4 && d[2].toInt() == 0 && d[3].toInt() == 1) 4 else 3
-        return d.size > i && (d[i].toInt() and 0x1f) == 7
     }
 
     private fun copyPlane(src: ImageProxy.PlaneProxy, dst: Image.Plane, w: Int, h: Int) {

@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 検証用ビルドは debuggable ではないが、Android Studio の Profiler や Perfetto で CPU・電力を測れるようにする -->
+    <application>
+        <profileable android:shell="true" />
+    </application>
+</manifest>

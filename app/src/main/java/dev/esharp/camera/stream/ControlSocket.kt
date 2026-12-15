@@ -12,7 +12,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * サーバーとの接続（WebSocket 1 本）。切れたら 2 秒ごとにつなぎ直す。
+ * サーバーとの接続（WebSocket 1 本）。切れたらつなぎ直す。間隔は 2 秒から倍々に延ばし、30 秒で止める
+ * （サーバーが長く落ちていても、電池を食い続けないように）。つながったら 2 秒に戻す。
  * 4404（端末の登録がない）と 4410（同じ端末の別の接続が来た）ではつなぎ直さない。
  */
 class ControlSocket(
@@ -20,6 +21,7 @@ class ControlSocket(
     allowSelfSigned: Boolean,
     private val listener: Listener,
     private val retryDelayMs: Long = 2000,
+    private val maxRetryDelayMs: Long = 30_000,
 ) {
     interface Listener {
         fun onOpen()
@@ -37,6 +39,7 @@ class ControlSocket(
 
     private var socket: WebSocket? = null
     private var wanted = false
+    private var nextDelayMs = retryDelayMs
 
     @Volatile
     var isOpen = false
@@ -54,13 +57,18 @@ class ControlSocket(
         socket = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!isCurrent(webSocket)) return
+                synchronized(this@ControlSocket) { nextDelayMs = retryDelayMs }
                 isOpen = true
+                Diag.i("サーバーにつながりました")
                 listener.onOpen()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (!isCurrent(webSocket)) return
-                val state = runCatching { Parser.serverState(text) }.getOrNull() ?: return // 読めない指示は無視する
+                val state = runCatching { Parser.serverState(text) }
+                    .onFailure { Diag.w("読めない指示を無視しました：${text.take(200)}", it) }
+                    .getOrNull() ?: return
+                Diag.d { "指示：$text" }
                 listener.onState(state)
             }
 
@@ -89,7 +97,11 @@ class ControlSocket(
             socket = null
             isOpen = false
             if (code != CLOSE_NOT_REGISTERED && code != CLOSE_REPLACED) {
-                retry.schedule(::open, retryDelayMs, TimeUnit.MILLISECONDS)
+                Diag.i("切断されました（$code $reason）。${nextDelayMs / 1000.0} 秒後につなぎ直します")
+                retry.schedule(::open, nextDelayMs, TimeUnit.MILLISECONDS)
+                nextDelayMs = nextRetryDelay(nextDelayMs, maxRetryDelayMs)
+            } else {
+                Diag.i("切断されました（$code $reason）。つなぎ直しません")
             }
         }
         listener.onClosed(code, reason)
@@ -121,5 +133,7 @@ class ControlSocket(
         const val CLOSE_REPLACED = 4410
         private const val NORMAL_CLOSURE = 1000
         private const val MAX_QUEUED_BYTES = 1_500_000L
+
+        fun nextRetryDelay(currentMs: Long, maxMs: Long): Long = (currentMs * 2).coerceAtMost(maxMs)
     }
 }

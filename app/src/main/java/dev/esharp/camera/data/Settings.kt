@@ -3,9 +3,14 @@ package dev.esharp.camera.data
 import android.content.Context
 import dev.esharp.camera.BuildConfig
 
-/** この端末に覚えておく設定（接続先と、選んだ端末）。 */
+/** この端末に覚えておく設定（初期設定を済ませたか、接続先、選んだ端末）。 */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("esharp_camera", Context.MODE_PRIVATE)
+
+    /** 初期設定の画面を一度通ったか。 */
+    var setupDone: Boolean
+        get() = prefs.getBoolean("setupDone", false)
+        set(value) = prefs.edit().putBoolean("setupDone", value).apply()
 
     var server: ServerConfig?
         get() {

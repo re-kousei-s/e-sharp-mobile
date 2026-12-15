@@ -1,14 +1,6 @@
 package dev.esharp.camera.ui
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -40,22 +32,25 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import dev.esharp.camera.ScreenLock
 import dev.esharp.camera.data.DeviceStatus
 import dev.esharp.camera.data.SelectedDevice
 import dev.esharp.camera.data.ServerApi
 import dev.esharp.camera.data.ServerConfig
+import dev.esharp.camera.stream.BatteryStatus
 import dev.esharp.camera.stream.Problem
 import dev.esharp.camera.stream.StreamService
 import dev.esharp.camera.stream.StreamState
 import dev.esharp.camera.stream.StreamStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /** 運用の画面。送信はサービスが行うので、画面を閉じても画面ロックしても続く。 */
 @Composable
@@ -65,6 +60,7 @@ fun StatusScreen(
     powerSave: Boolean,
     onPowerSave: () -> Unit,
     onChangeDevice: () -> Unit,
+    onOpenSetup: () -> Unit,
 ) {
     val context = LocalContext.current
     val api = remember(server) { ServerApi(server) }
@@ -77,6 +73,8 @@ fun StatusScreen(
     var previewOn by rememberSaveable { mutableStateOf(true) }
     var cameraAllowed by remember { mutableStateOf(hasCamera(context)) }
     var batteryExempt by remember { mutableStateOf(true) }
+    var screenWakes by remember { mutableStateOf(ScreenWake()) }
+    var canLock by remember { mutableStateOf(true) }
     var blackedForObserving by rememberSaveable { mutableStateOf(false) }
     var confirmChange by remember { mutableStateOf(false) }
 
@@ -86,11 +84,7 @@ fun StatusScreen(
     }
 
     LaunchedEffect(device.id) {
-        val wanted = buildList {
-            add(Manifest.permission.CAMERA)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        val ungranted = wanted.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        val ungranted = runtimePermissions().filterNot { isGranted(context, it) }
         if (ungranted.isNotEmpty()) {
             permissions.launch(ungranted.toTypedArray())
         } else if (!StreamState.status.value.running) {
@@ -104,6 +98,8 @@ fun StatusScreen(
         StreamState.previewWanted.value = previewOn && !powerSave
         cameraAllowed = hasCamera(context)
         batteryExempt = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
+        screenWakes = readScreenWake(context)
+        canLock = ScreenLock.isEnabled(context)
         onPauseOrDispose { StreamState.previewWanted.value = false }
     }
 
@@ -178,6 +174,7 @@ fun StatusScreen(
                 Text("${info?.name?.ifEmpty { null } ?: device.name}（${device.id}）", fontSize = 13.sp, color = Colors.SubText)
             }
             ConnectionRow(status)
+            if (status.running) status.battery?.let { Text(batteryText(it), fontSize = 13.sp, color = Colors.SubText) }
 
             when {
                 missing || status.problem == Problem.NOT_REGISTERED ->
@@ -191,11 +188,19 @@ fun StatusScreen(
             }
             if (!cameraAllowed) {
                 Notice("映像を送るには、カメラの許可が必要です", "設定を開く") {
-                    context.startActivity(appSettingsIntent(context, AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS))
+                    openAppSettings(context)
                 }
             }
             if (!batteryExempt) {
                 Notice("画面ロック中も止まらないように、電池の最適化を外してください", "外す") { requestBatteryExemption(context) }
+            }
+            if (!canLock) {
+                Notice("黒い画面から自動で画面を消すには、このアプリを端末管理アプリとして有効にしてください", "有効にする") {
+                    context.startActivity(ScreenLock.enableIntent(context))
+                }
+            }
+            screenWakes.problem()?.let { problem ->
+                Notice(problem, "ディスプレイの設定を開く") { openDisplaySettings(context) }
             }
 
             if (status.running) {
@@ -238,6 +243,10 @@ fun StatusScreen(
                 fontSize = 12.sp,
                 color = Colors.SubText,
             )
+
+            TextButton(onClick = onOpenSetup) {
+                Text("初期設定を開く（権限・電池・画面の設定）", fontSize = 13.sp)
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                 if (status.running) {
@@ -304,6 +313,18 @@ private fun ConnectionRow(status: StreamStatus) {
     Text("● $label", fontSize = 14.sp, color = color, fontWeight = FontWeight.Medium)
 }
 
+/** 例：「電池 82%　−6.1%/時　このペースで残り約 13.4 時間」 */
+private fun batteryText(b: BatteryStatus): String {
+    val head = "電池 ${b.levelPct.roundToInt()}%"
+    val e = b.estimate
+    return when {
+        b.charging -> "$head（充電中は減り方を測りません）"
+        e == null -> "$head（減り方は 10 分ほどで出ます）"
+        e.hoursLeft == null -> "$head　減っていません"
+        else -> "$head　−${"%.1f".format(Locale.US, e.pctPerHour)}%/時　このペースで残り約 ${"%.1f".format(Locale.US, e.hoursLeft)} 時間"
+    }
+}
+
 @Composable
 private fun Notice(text: String, action: String, onClick: () -> Unit) {
     AppCard {
@@ -320,15 +341,4 @@ private fun Count(label: String, value: String, modifier: Modifier) {
         Text(label, fontSize = 12.sp, color = Colors.SubText)
         Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = Colors.Main)
     }
-}
-
-private fun hasCamera(context: Context) =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-
-private fun appSettingsIntent(context: Context, action: String) = Intent(action, Uri.parse("package:${context.packageName}"))
-
-// 画面ロック中も送り続けるのがこのアプリの目的なので、除外を直接お願いする
-@SuppressLint("BatteryLife")
-private fun requestBatteryExemption(context: Context) {
-    context.startActivity(appSettingsIntent(context, AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS))
 }
