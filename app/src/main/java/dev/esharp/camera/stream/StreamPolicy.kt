@@ -5,6 +5,15 @@ import java.nio.ByteBuffer
 /** 送る映像の決めごと（Android に依存しない計算だけ）。 */
 object StreamPolicy {
     const val MAX_FPS = 15
+
+    /**
+     * ズームは 1.0（メインのカメラ）より下げない。Pixel などは 1 より小さいズームで超広角に切り替え、
+     * 実測では電池の減りが大きかった（送信中 約 550mA）。指定がなければ 1.0。
+     */
+    const val MIN_ZOOM = 1f
+
+    fun zoom(requested: Float?, deviceMin: Float, deviceMax: Float): Float =
+        (requested ?: MIN_ZOOM).coerceAtLeast(MIN_ZOOM).coerceIn(minOf(deviceMin.coerceAtLeast(MIN_ZOOM), deviceMax), deviceMax)
     private const val RECOGNITION_WIDTH = 960
 
     /** fps は管理画面の指示どおり（観測中かどうかに関係なく 15 まで）。 */

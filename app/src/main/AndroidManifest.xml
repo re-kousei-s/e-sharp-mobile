@@ -34,5 +34,17 @@
             android:name=".stream.StreamService"
             android:exported="false"
             android:foregroundServiceType="camera" />
+        <!-- 黒い画面から画面を消すための端末管理アプリ（lockNow だけ） -->
+        <receiver
+            android:name=".ScreenLockAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

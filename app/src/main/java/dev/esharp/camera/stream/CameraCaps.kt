@@ -47,8 +47,10 @@ object CameraCaps {
                     max = it.upper
                 }
             }
+            // 管理画面の選択肢も 1.0 から（超広角は使わない）
+            min = min.coerceAtLeast(StreamPolicy.MIN_ZOOM)
             if (max > min) {
-                val value = settings.zoom ?: min
+                val value = StreamPolicy.zoom(settings.zoom, min, max)
                 caps.put(
                     "zoom",
                     JSONObject().put("min", min.toDouble()).put("max", max.toDouble()).put("step", 0.1).put("value", value.toDouble()),

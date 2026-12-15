@@ -69,6 +69,13 @@ class ControlSocketTest {
     }
 
     @Test
+    fun retryDelayDoublesUpToTheLimit() {
+        assertEquals(4000, ControlSocket.nextRetryDelay(2000, 30_000))
+        assertEquals(30_000, ControlSocket.nextRetryDelay(16_000, 30_000))
+        assertEquals(30_000, ControlSocket.nextRetryDelay(30_000, 30_000))
+    }
+
+    @Test
     fun treatsHandshake404AsNotRegistered() {
         server.enqueue(MockResponse().setResponseCode(404))
         connect()

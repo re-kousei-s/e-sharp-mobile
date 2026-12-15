@@ -17,6 +17,8 @@ data class StreamStatus(
     val detail: String = "",
     /** サーバーの指示で届いた線。まだ届いていなければ null。 */
     val lines: List<CountLine>? = null,
+    /** 送信中の電池（1 分ごと）。まだ読んでいなければ null。 */
+    val battery: BatteryStatus? = null,
 )
 
 /** サービスと画面の受け渡し（同じプロセス内）。 */

@@ -18,7 +18,7 @@ import dev.esharp.camera.stream.StreamService
 import dev.esharp.camera.stream.StreamState
 import dev.esharp.camera.stream.StreamStatus
 
-/** 画面の切り替え。接続先がなければ設定、端末が未選択なら選択、選択済みなら運用の画面。 */
+/** 画面の切り替え。初めてなら初期設定、接続先がなければ設定、端末が未選択なら選択、選択済みなら運用の画面。 */
 @Composable
 fun App() {
     val context = LocalContext.current
@@ -26,6 +26,8 @@ fun App() {
     var server by remember { mutableStateOf(settings.server) }
     var device by remember { mutableStateOf(settings.selected) }
     var editingServer by remember { mutableStateOf(false) }
+    var setupDone by remember { mutableStateOf(settings.setupDone) }
+    var reviewingSetup by remember { mutableStateOf(false) }
     var powerSave by rememberSaveable { mutableStateOf(false) }
 
     fun stopAndForget() {
@@ -40,6 +42,15 @@ fun App() {
         val currentServer = server
         val currentDevice = device
         when {
+            !setupDone || reviewingSetup -> {
+                BackHandler(enabled = reviewingSetup) { reviewingSetup = false }
+                SetupScreen {
+                    settings.setupDone = true
+                    setupDone = true
+                    reviewingSetup = false
+                }
+            }
+
             currentServer == null || editingServer -> {
                 BackHandler(enabled = editingServer) { editingServer = false }
                 ServerScreen(initial = currentServer) {
@@ -64,9 +75,10 @@ fun App() {
                 powerSave = powerSave,
                 onPowerSave = { powerSave = true },
                 onChangeDevice = ::stopAndForget,
+                onOpenSetup = { reviewingSetup = true },
             )
         }
     }
     // 余白の外まで黒くするので、いちばん上に重ねる
-    if (powerSave && device != null) PowerSaveScreen { powerSave = false }
+    if (powerSave && device != null && !reviewingSetup) PowerSaveScreen { powerSave = false }
 }
